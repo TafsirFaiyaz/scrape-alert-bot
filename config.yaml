@@ -1,0 +1,140 @@
+# =============================================================================
+# Scrape & Alert Bot — configuration
+# -----------------------------------------------------------------------------
+# Every field is validated by Pydantic at startup. Unknown keys are rejected so
+# typos fail fast instead of silently producing empty result sets.
+# =============================================================================
+
+app:
+  name: "scrape-alert-bot"
+  database_path: "./data/scraper.db"
+  log_dir: "./logs"
+  error_screenshot_dir: "./logs/errors"
+  timezone: "UTC"
+
+  # Browser
+  browser: "chromium"
+  headless: true
+  user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+  viewport_width: 1366
+  viewport_height: 900
+  navigation_timeout_ms: 45000
+  action_timeout_ms: 15000
+
+  # Politeness: a random gap of 2–6 seconds is enforced between page requests.
+  jitter_min_seconds: 2.0
+  jitter_max_seconds: 6.0
+
+  # Retry policy for HTTP 429/5xx and transient browser failures.
+  max_retries: 3
+  backoff_base_seconds: 2.0
+  backoff_max_seconds: 30.0
+
+  # Health warnings are throttled per target + failure class.
+  health_alert_cooldown_minutes: 60
+  run_on_start: true
+
+targets:
+  # Books to Scrape is a public sandbox explicitly maintained for scraping
+  # practice. It is a safe default that lets you verify the full pipeline
+  # without touching a real store.
+  - name: "books-to-scrape"
+    url: "https://books.toscrape.com/catalogue/page-1.html"
+    enabled: true
+    interval_minutes: 30
+    max_items: 100
+
+    item_selector:
+      css: "article.product_pod"
+    item_fallbacks:
+      - css: "div.product_pod"
+      - xpath: "//article[contains(@class, 'product_pod')]"
+    # Wait for the grid before extracting. Useful for client-rendered pages.
+    # A timeout is treated as an extraction failure and triggers a screenshot.
+    wait_for:
+      css: "article.product_pod"
+
+    fields:
+      title:
+        primary:
+          css: "h3 a"
+          attribute: "title"
+        fallbacks:
+          - css: "h3"
+          - xpath: ".//h3/a"
+            attribute: "title"
+      price:
+        primary:
+          css: ".price_color"
+        fallbacks:
+          - css: ".product_price .price_color"
+          - xpath: ".//*[contains(@class, 'price_color')]"
+      url:
+        primary:
+          css: "h3 a"
+          attribute: "href"
+        fallbacks:
+          - css: "a"
+            attribute: "href"
+
+    filters:
+      # Case-insensitive substring matching against the normalized title.
+      include_keywords: []
+      exclude_keywords: ["sold out"]
+      # Alert only for items inside this price band. Leave null to disable.
+      min_price: null
+      max_price: 20.0
+
+    alert:
+      enabled: true
+      on_price_drop: true
+      # Ignore trivial drops smaller than this percentage.
+      min_drop_percent: 1.0
+      currency: "GBP"
+
+  # Disabled template showing a CSS + XPath fallback chain and keyword filters.
+  - name: "example-store"
+    url: "https://example.com/products"
+    enabled: false
+    interval_minutes: 60
+    max_items: 50
+
+    item_selector:
+      css: "article.product"
+    item_fallbacks:
+      - css: "li.product-card"
+      - xpath: "//div[@data-product]"
+
+    fields:
+      title:
+        primary:
+          css: "h2.title"
+        fallbacks:
+          - css: ".product-name"
+          - xpath: ".//h2"
+      price:
+        primary:
+          css: ".price"
+        fallbacks:
+          - css: "[data-price]"
+            attribute: "data-price"
+          - xpath: ".//*[contains(@class, 'cost')]"
+      url:
+        primary:
+          css: "a.product-link"
+          attribute: "href"
+        fallbacks:
+          - css: "h2 a"
+            attribute: "href"
+
+    filters:
+      include_keywords: ["headphones"]
+      exclude_keywords: ["refurbished", "used"]
+      min_price: 10.0
+      max_price: 250.0
+
+    alert:
+      enabled: true
+      on_price_drop: true
+      min_drop_percent: 5.0
+      currency: "USD"
